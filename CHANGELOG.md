@@ -4,6 +4,16 @@
 
 **方向：双向枢纽 + 官方记忆 + 局域网写鉴权 + 小爱语义解析**
 
+- **小爱 8.3.50.9319 适配**：新增白名单版本，并把混淆名改成**按 `versionName` 选绑定表**
+  （`Bindings`），8.2.65 / 8.2.70 的短名原样保留。8.3.50 的映射：
+  `sm.a → fn.a`（模型配置对象）、`sm.f → fn.f`（视觉）、`qm.j → dn.j`（Responses）、
+  `qm.i → dn.i`（chat/completions）、`qm.b → dn.b`（Anthropic）、`rj.d0 → ck.d0`
+  （`getResolvedSystemPrompt`）、`sm.b$c/d → fn.b$c/d`（delta 文本事件）。
+  该版本官方客户端（旧 `um.h`）已无 `streamCompletion`，只降级"官方调用量"统计，
+  重定向 / 标识 / 提示词 / 记忆 / 输出前缀不受影响。绑定表允许字段为 `null`，
+  缺一个类只跳过对应 hook，不再整体 no-op。
+  注意：8.3.50 里旧的 `sm.*` / `qm.*` 短名仍存在但已是别的类，按名字猜会静默挂错对象。
+
 - **`xiaoai_nlp`（新工具）**：把小爱自己的 `nlp_query` 直接暴露成 8771 的工具（桥 12 + 设备动作 6 = 18）。
   返回这句话会触发的执行计划 `{"type","instruction_types":[...],"instruction_count"}`，
   `Application.Operate` / `Template.Query` / `UIController.Navigate` 等即小爱的能力分组，

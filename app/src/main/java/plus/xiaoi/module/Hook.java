@@ -22,7 +22,74 @@ public class Hook implements IXposedHookLoadPackage {
     private static final String TAG = "[xiaoi+] ";
     private static final String TARGET = "com.miui.voiceassist";
     /** 已验证的版本白名单，其他版本一律 no-op */
-    private static final String[] SUPPORTED_VERSIONS = {"8.2.65.4714", "8.2.70.8421"};
+    private static final String[] SUPPORTED_VERSIONS = {"8.2.65.4714", "8.2.70.8421", "8.3.50.9319"};
+
+    /**
+     * 混淆名绑定表：R8 每版都会重排短名，所以类名按 {@code versionName} 选，而不是写死一份。
+     *
+     * <p>8.3.50 的实测证据（`com.miui.voiceassist` 8.3.50.9319 / 508003050，dex 038）：</p>
+     * <ul>
+     *   <li>{@code fn.a} —— 16 参构造的模型配置对象，含 {@code getBaseUrl} / {@code getApiKey} /
+     *       {@code getModel} / {@code getModelProviderId} / {@code getSystemPrompt} / {@code getSendTopP}，
+     *       全部 public final（8.2.70 的 {@code sm.a}）</li>
+     *   <li>{@code fn.f} —— 模型能力描述，含 {@code getSupportsVision()Z}（8.2.70 的 {@code sm.f}）</li>
+     *   <li>{@code dn.j} —— Responses 客户端，含 {@code buildResponsesRequest$llm_client} 与
+     *       {@code streamCompletion}（8.2.70 的 {@code qm.j}）</li>
+     *   <li>{@code dn.i} —— chat/completions 客户端，含 {@code buildOpenAIRequest$llm_client}（8.2.70 的 {@code qm.i}）</li>
+     *   <li>{@code dn.b} —— Anthropic 客户端，含 {@code buildAnthropicRequest}（8.2.70 的 {@code qm.b}）</li>
+     *   <li>{@code ck.d0} —— agent 运行态，含 {@code getResolvedSystemPrompt}（8.2.70 的 {@code rj.d0}）</li>
+     *   <li>{@code fn.b$c} / {@code fn.b$d} —— 单 {@code String a} 字段的 delta 文本事件（8.2.70 的 {@code sm.b$c/d}）</li>
+     * </ul>
+     *
+     * <p>8.3.50 里官方客户端（8.2.70 的 {@code um.h}）已无 {@code streamCompletion}，
+     * {@code official} 为 {@code null} 时只跳过"官方调用量"这一项统计，不影响重定向。</p>
+     */
+    private static final class Bindings {
+        /** 模型配置对象（端点 / 密钥 / 模型 / provider 标识 / system 提示词）。 */
+        final String config;
+        /** 模型能力（getSupportsVision）。 */
+        final String vision;
+        /** Responses 请求构造 + 流式客户端。 */
+        final String responses;
+        /** chat/completions 请求构造 + 流式客户端。 */
+        final String chat;
+        /** Anthropic 请求构造 + 流式客户端。 */
+        final String anthropic;
+        /** 官方（Taiyi）流式客户端；该版本没有时可为 null。 */
+        final String official;
+        /** 系统提示词的第二个出口（getResolvedSystemPrompt）。 */
+        final String promptExtra;
+        /** chat delta 文本事件类。 */
+        final String deltaChat;
+        /** Responses 首段文本事件类。 */
+        final String deltaResponses;
+
+        Bindings(String config, String vision, String responses, String chat, String anthropic,
+                 String official, String promptExtra, String deltaChat, String deltaResponses) {
+            this.config = config;
+            this.vision = vision;
+            this.responses = responses;
+            this.chat = chat;
+            this.anthropic = anthropic;
+            this.official = official;
+            this.promptExtra = promptExtra;
+            this.deltaChat = deltaChat;
+            this.deltaResponses = deltaResponses;
+        }
+
+        static Bindings of(String version) {
+            if ("8.3.50.9319".equals(version)) {
+                return new Bindings("fn.a", "fn.f", "dn.j", "dn.i", "dn.b",
+                        null, "ck.d0", "fn.b$c", "fn.b$d");
+            }
+            // 8.2.65 与 8.2.70 共用同一套绑定（8.2.70 起才多出视觉与统计，类名未变）。
+            return new Bindings("sm.a", "sm.f", "qm.j", "qm.i", "qm.b",
+                    "um.h", "rj.d0", "sm.b$c", "sm.b$d");
+        }
+    }
+
+    /** 当前进程使用的绑定表；未知版本（早期加载）默认按最新已验证版本走。 */
+    private static volatile Bindings sBind = Bindings.of("8.3.50.9319");
 
     private static volatile Config sConfig;
     /** 供配置热更新（控制面 reload / MCP switch_model）重新安装 hook 使用。 */
@@ -234,6 +301,7 @@ public class Hook implements IXposedHookLoadPackage {
                 return true;
             }
             if (isWhitelisted(v)) {
+                sBind = Bindings.of(v);
                 HookStatus.reset(v, HookStatus.COMPAT_WHITELIST);
                 return true;
             }
@@ -249,7 +317,7 @@ public class Hook implements IXposedHookLoadPackage {
     /** sm.f.getSupportsVision()：告诉小爱“当前模型支持看图”，否则图片会被替换成占位文本 */
     private static void installVisionHook(ClassLoader cl) {
         try {
-            Class<?> f = Class.forName("sm.f", false, cl);
+            Class<?> f = Class.forName(sBind.vision, false, cl);
             XposedBridge.hookMethod(f.getMethod("getSupportsVision"), new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
@@ -281,13 +349,13 @@ public class Hook implements IXposedHookLoadPackage {
     private static void hookConfigObject(ClassLoader cl) {
         if (sConfigHooked) return;
         try {
-            Class<?> a = Class.forName("sm.a", false, cl);
+            Class<?> a = Class.forName(sBind.config, false, cl);
             hookStr(a, "getBaseUrl", Kind.BASE);
             hookStr(a, "getApiKey", Kind.KEY);
             hookStr(a, "getModel", Kind.MODEL);
             hookSystemPromptProviders(cl);
             sConfigHooked = true;
-            Logs.i("配置 hook 完成");
+            Logs.i("配置 hook 完成（" + sBind.config + "）");
         } catch (Throwable t) {
             Logs.i("配置 hook 失败: " + t);
         }
@@ -309,9 +377,9 @@ public class Hook implements IXposedHookLoadPackage {
      * 也只会出现一份。失败即原样，绝不 setResult。</p>
      */
     private static void hookSystemPromptProviders(ClassLoader cl) {
-        hookSystemPromptMethod(cl, "sm.a", "getSystemPrompt");
+        hookSystemPromptMethod(cl, sBind.config, "getSystemPrompt");
         hookSystemPromptMethod(cl, "com.aios.osbot.facade.b$a", "getResolvedSystemPrompt");
-        hookSystemPromptMethod(cl, "rj.d0", "getResolvedSystemPrompt");
+        hookSystemPromptMethod(cl, sBind.promptExtra, "getResolvedSystemPrompt");
         hookSystemPromptMethod(cl, "com.aios.osbot.agent.unified.AgentDefinition", "getSystemPrompt");
         hookAgentDefinition(cl);
     }
@@ -384,6 +452,7 @@ public class Hook implements IXposedHookLoadPackage {
             new java.util.concurrent.atomic.AtomicBoolean();
 
     private static void hookSystemPromptMethod(ClassLoader cl, final String className, String methodName) {
+        if (className == null) return;
         try {
             Class<?> c = Class.forName(className, false, cl);
             for (Method m : c.getDeclaredMethods()) {
@@ -446,10 +515,10 @@ public class Hook implements IXposedHookLoadPackage {
         // 统计要能区分「三方 / 官方」两边的调用量。
         if (sResponsesHooked) return;
         try {
-            Class<?> c = Class.forName("qm.j", false, cl);
+            Class<?> c = Class.forName(sBind.responses, false, cl);
             int hooked = hookAllBuilders(c, "buildResponsesRequest", "Responses");
             if (hooked == 0) {
-                Logs.i("qm.j 未找到 buildResponsesRequest 方法（进程 " + android.os.Process.myPid() + "）");
+                Logs.i(sBind.responses + " 未找到 buildResponsesRequest 方法（进程 " + android.os.Process.myPid() + "）");
                 return;
             }
             Logs.i("Responses 请求 hook 完成（共 " + hooked + " 个重载）");
@@ -505,10 +574,10 @@ public class Hook implements IXposedHookLoadPackage {
         // 同 hookRequestBuilder：暂停态也要挂，用于统计官方模型调用。
         if (sChatHooked) return;
         try {
-            Class<?> c = Class.forName("qm.i", false, cl);
+            Class<?> c = Class.forName(sBind.chat, false, cl);
             int hooked = hookAllBuilders(c, "buildOpenAIRequest", "chat");
             if (hooked == 0) {
-                Logs.i("qm.i 未找到 buildOpenAIRequest 方法（进程 " + android.os.Process.myPid() + "）");
+                Logs.i(sBind.chat + " 未找到 buildOpenAIRequest 方法（进程 " + android.os.Process.myPid() + "）");
                 return;
             }
             Logs.i("chat 请求 hook 完成（共 " + hooked + " 个重载）");
@@ -700,14 +769,18 @@ public class Hook implements IXposedHookLoadPackage {
     private static void hookLlmClients(ClassLoader cl) {
         if (sLlmHooked) return;
         boolean any = false;
-        any |= hookStreamCompletion(cl, "qm.i", true);
-        any |= hookStreamCompletion(cl, "qm.j", true);
-        any |= hookStreamCompletion(cl, "qm.b", true);
-        any |= hookStreamCompletion(cl, "um.h", false);
+        any |= hookStreamCompletion(cl, sBind.chat, true);
+        any |= hookStreamCompletion(cl, sBind.responses, true);
+        any |= hookStreamCompletion(cl, sBind.anthropic, true);
+        any |= hookStreamCompletion(cl, sBind.official, false);
         sLlmHooked = any;
     }
 
     private static boolean hookStreamCompletion(ClassLoader cl, final String className, final boolean third) {
+        if (className == null) {
+            Logs.i("官方客户端在本版本中不存在，跳过该客户端统计（不影响重定向）");
+            return false;
+        }
         try {
             Class<?> c = Class.forName(className, false, cl);
             Method target = null;
@@ -796,9 +869,10 @@ public class Hook implements IXposedHookLoadPackage {
      */
     private static void hookResponsePrefix(ClassLoader cl) {
         int hooked = 0;
-        for (final String inner : new String[]{"c", "d"}) {
+        for (final String inner : new String[]{sBind.deltaChat, sBind.deltaResponses}) {
             try {
-                Class<?> evt = Class.forName("sm.b$" + inner, false, cl);
+                if (inner == null) continue;
+                Class<?> evt = Class.forName(inner, false, cl);
                 for (final java.lang.reflect.Constructor<?> ctor : evt.getDeclaredConstructors()) {
                     try {
                         ctor.setAccessible(true);
@@ -898,7 +972,7 @@ public class Hook implements IXposedHookLoadPackage {
     private static void hookProviderId(ClassLoader cl) {
         if (sProviderHooked) return;
         try {
-            Class<?> a = Class.forName("sm.a", false, cl);
+            Class<?> a = Class.forName(sBind.config, false, cl);
             XposedBridge.hookMethod(a.getMethod("getModelProviderId"), new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {

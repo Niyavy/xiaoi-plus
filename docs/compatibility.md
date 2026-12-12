@@ -7,7 +7,19 @@
 |---|---|---|---|
 | 8.2.65.4714 | ✅ 已验证 | 模型重定向 / 请求头标识 | 配置 `sm.a`、请求 `qm.j`、Json `s92.b#d` |
 | 8.2.70.8421 | ✅ 已验证 | 模型重定向 / 请求头标识 / 调用统计 / 能力桥 | 配置 `sm.a`、视觉 `sm.f`、客户端 `qm.i/j/b`、`um.h` |
+| 8.3.50.9319 | 🧪 已适配（待真机验证） | 模型重定向 / 请求头标识 / 图片理解 / 系统提示词与记忆 / 输出前缀 / 三方调用统计（官方统计降级） | 配置 `fn.a`、视觉 `fn.f`、客户端 `dn.i/j/b`、`ck.d0`、delta 事件 `fn.b$c/d` |
 | 其他版本 | ⏸ 未适配 | —（自动跳过） | — |
+
+> 2026-12-12：测试机升到 `8.3.50.9319`（versionCode 508003050，dex 038）后按下面清单重定位，
+> 三个 hook 点全部换了短名（`sm.a → fn.a`、`qm.j → dn.j`、`s92.b#d` 那一层不再需要）。
+> 8.3.50 里旧的 `sm.*` / `qm.*` 短名仍然存在，但已经是**别的类**（`sm.a` 变成工具定义、
+> `qm.j` 变成 Dagger 工厂），按名字猜必然挂错，必须按语义重新定位。
+> 本轮定位证据：`fn.a` 为 16 参构造的模型配置对象（`getBaseUrl` / `getApiKey` / `getModel` /
+> `getModelProviderId` / `getSystemPrompt` 全是 public final）、`dn.j` 含
+> `buildResponsesRequest$llm_client`、`dn.i` 含 `buildOpenAIRequest$llm_client`、
+> `dn.b` 含 `buildAnthropicRequest`、`ck.d0` 含 `getResolvedSystemPrompt`、
+> `fn.b$c` / `fn.b$d` 是单 `String a` 字段的 delta 文本事件。
+> 官方客户端（旧 `um.h`）在该版本已无 `streamCompletion`，只降级"官方调用量"这一项统计。
 
 > 2026-11-19：测试机升到 `8.2.70.8421` 后模块一度整体 no-op（`/health` 的 `facade=false`）。
 > 逆向材料在 `artifacts/reverse/xiaoi-8.2.70.8421/`（不入库），确认 hook 点未迁移，
@@ -148,14 +160,21 @@ grep -rn --include=*.java "static.*Json " /tmp/xiaoi-dec/sources | head
 
 ### 收尾：改代码、重编译、验证
 
-在 `app/src/main/java/plus/xiaoi/module/Hook.java` 改四个地方：
+在 `app/src/main/java/plus/xiaoi/module/Hook.java` 改两个地方（0.17 起改为**按版本选绑定表**，
+不再散落写死类名）：
 
 | 位置 | 改什么 |
 |---|---|
 | `SUPPORTED_VERSIONS` | 加入新的 `versionName`（保留旧版本，便于回退） |
-| `hookConfigObject` 里的 `Class.forName("sm.a", ...)` | 换成步骤 1 的类名 |
-| `hookRequestBuilder` 里的 `Class.forName("qm.j", ...)` | 换成步骤 2 的类名 |
-| `hookRequestBuilder` 里的 `Class.forName("s92.b")` 与 `getField("d")` | 换成步骤 3 的类名与字段名 |
+| `Bindings.of(version)` | 新增一个 `if` 分支，返回该版本的九个短名（配置对象 / 视觉 / 三个客户端 / 官方客户端 / 提示词第二出口 / 两个 delta 事件类） |
+
+`Bindings` 里任一字段可以填 `null`，表示该版本没有这个类，对应 hook 会跳过并记一行日志，
+不会因为缺一个类就整体 no-op。
+
+> 8.2.70 → 8.3.50 的教训：**短名会重排到别的语义**。8.3.50 里 `sm.a`、`qm.j` 都还在，
+> 但已经是工具定义和 Dagger 工厂，照着旧名挂会静默挂错对象。定位时只看语义特征
+> （构造器参数个数、getter 名字、`build*Request$llm_client` 后缀、`X-Model-Provider-Id` 字符串引用），
+> 不要用包名或短名猜。
 
 然后：
 
