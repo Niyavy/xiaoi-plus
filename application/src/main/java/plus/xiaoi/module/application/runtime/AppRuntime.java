@@ -1,7 +1,8 @@
 package plus.xiaoi.module.application.runtime;
 
 /**
- * UI 运行时端口集合（WP4；WP11 补齐到 11 个，P2 增加记忆读写共 12 个）。
+ * UI 运行时端口集合（WP4；WP11 补齐到 11 个，P2 增加记忆读写共 12 个，
+ * 云端模型拉取后共 13 个）。
  *
  * <p>只放「界面需要、但不该认识实现」的能力；每个字段对应一个窄端口，
  * 由 {@code :platform} 的 {@code AndroidAppRuntime} 组装。{@code :ui} 只依赖本类，
@@ -30,6 +31,8 @@ public final class AppRuntime {
     public final UsageStats usage;
     /** 模型端点探测。 */
     public final ModelProbe probe;
+    /** 云端模型目录（GET /models）。 */
+    public final ModelCatalog catalog;
     /** 记忆读写（经 8771 xiaoai_memory）。 */
     public final MemoryAccess memory;
 
@@ -38,11 +41,11 @@ public final class AppRuntime {
                       ConfigWatcher watcher, ControlLogStore controlLog,
                       UiPrefs prefs, BackgroundTasks tasks,
                       NetworkInfo network, UsageStats usage, ModelProbe probe,
-                      MemoryAccess memory) {
+                      ModelCatalog catalog, MemoryAccess memory) {
         if (agent == null || status == null || permissions == null
                 || configImport == null || watcher == null || controlLog == null
                 || prefs == null || tasks == null || network == null
-                || usage == null || probe == null || memory == null) {
+                || usage == null || probe == null || catalog == null || memory == null) {
             throw new IllegalArgumentException("AppRuntime 端口不能为空");
         }
         this.agent = agent;
@@ -56,6 +59,7 @@ public final class AppRuntime {
         this.network = network;
         this.usage = usage;
         this.probe = probe;
+        this.catalog = catalog;
         this.memory = memory;
     }
 }

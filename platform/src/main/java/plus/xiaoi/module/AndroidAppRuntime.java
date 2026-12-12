@@ -9,6 +9,7 @@ import plus.xiaoi.module.application.runtime.BackgroundTasks;
 import plus.xiaoi.module.application.runtime.ConfigWatcher;
 import plus.xiaoi.module.application.runtime.ControlLogStore;
 import plus.xiaoi.module.application.runtime.MemoryAccess;
+import plus.xiaoi.module.application.runtime.ModelCatalog;
 import plus.xiaoi.module.application.runtime.ModelProbe;
 import plus.xiaoi.module.application.runtime.NetworkInfo;
 import plus.xiaoi.module.application.runtime.PermissionReader;
@@ -46,6 +47,7 @@ public final class AndroidAppRuntime {
                 new Network(),
                 new Usage(),
                 new Probe(),
+                new Catalog(),
                 new Memory(app));
     }
 
@@ -224,6 +226,15 @@ public final class AndroidAppRuntime {
         public ModelProbe.Result probe(String baseUrl, String apiKey, String model) {
             ModelValidator.Result r = ModelValidator.check(baseUrl, apiKey, model);
             return new ModelProbe.Result(r.ok, r.code, r.message);
+        }
+    }
+
+    /** 云端模型目录：与探针共用 ModelValidator，HTTP 实现仍只有一处。 */
+    private static final class Catalog implements ModelCatalog {
+        @Override
+        public ModelCatalog.Result list(String baseUrl, String apiKey) {
+            ModelValidator.CatalogResult r = ModelValidator.list(baseUrl, apiKey);
+            return new ModelCatalog.Result(r.ok, r.code, r.message, r.models);
         }
     }
 

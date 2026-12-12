@@ -47,6 +47,9 @@ internal class ModelStateHolder(
         private set
     var check by mutableStateOf(CheckUi())
         private set
+    /** 云端模型拉取与勾选弹窗。 */
+    var pull by mutableStateOf(PullUi())
+        private set
     /** 冲突时对方写入的文件 rev；null = 无冲突。 */
     var conflictRev by mutableStateOf<Long?>(null)
         private set
@@ -90,6 +93,7 @@ internal class ModelStateHolder(
         loadError = error
         errors = ModelErrors()
         check = CheckUi()
+        pull = PullUi()
         conflictRev = null
         if (isReadOnly) {
             ModelDraftCache.clear()
@@ -114,6 +118,7 @@ internal class ModelStateHolder(
         draftJson = baselineJson
         errors = ModelErrors()
         check = CheckUi()
+        pull = PullUi()
         conflictRev = null
         ModelDraftCache.clear()
     }
@@ -280,6 +285,87 @@ internal class ModelStateHolder(
                 },
             )
         }
+    }
+
+    // ------------------------------------------------------------- 云端模型
+
+    /**
+     * 拉取云端模型列表（OpenAI 兼容 GET /models）。
+     *
+     * 只读：不写配置、不改运行态；结果放进 [pull]，由弹窗让用户勾选后再走
+     * [addPulledModels]。密钥为空也允许试一次（部分自建端点不校验）。
+     */
+    suspend fun pullModels(onMessage: (String) -> Unit) {
+        val cfg = draft ?: return
+        val provider = cfg.activeProvider()
+        val base = provider?.baseUrl?.trim().orEmpty()
+        val key = provider?.apiKey?.trim().orEmpty()
+        val missing = when {
+            provider == null -> "先添加服务商"
+            base.isEmpty() -> "先在表单里填写接口地址"
+            !(base.startsWith("http://") || base.startsWith("https://")) ->
+                "接口地址必须以 http(s):// 开头"
+            else -> null
+        }
+        if (missing != null) {
+            pull = PullUi(show = true, message = missing)
+            onMessage("未拉取：$missing")
+            return
+        }
+        pull = PullUi(show = true, running = true, message = "正在请求 $base/models")
+        val result = runCatching {
+            appRuntime.xiaoaiIo { appRuntime.catalog.list(base, key) }
+        }.getOrNull()
+        if (result == null) {
+            pull = PullUi(show = true, message = "拉取失败：无法完成请求")
+            onMessage("拉取失败，请检查网络")
+            return
+        }
+        pull = PullUi(
+            show = true,
+            running = false,
+            ok = result.ok,
+            message = result.message.ifEmpty { if (result.ok) "已获取模型列表" else "拉取失败" },
+            models = result.models,
+        )
+        if (!result.ok) onMessage("拉取失败：${result.message}")
+    }
+
+    fun dismissPull() {
+        pull = pull.copy(show = false)
+    }
+
+    /** 当前服务商已有的模型 id；弹窗据此把「已添加」标出来。 */
+    fun existingModelIds(): Set<String> =
+        draft?.activeProvider()?.models?.map { it.id }?.toSet() ?: emptySet()
+
+    /**
+     * 把勾选的云端模型批量加入当前服务商（只动草稿）。
+     *
+     * 去重：同 id 已存在则跳过；当前模型为空时自动选中第一个新增项。
+     * 返回真正新增的条数，调用方据此提示「记得保存」。
+     */
+    fun addPulledModels(models: List<String>): Int {
+        val provider = draft?.activeProvider() ?: return 0
+        val providerId = provider.id
+        val existing = provider.models.map { it.id }.toSet()
+        val toAdd = models.map { it.trim() }
+            .filter { it.isNotEmpty() && it !in existing }
+            .distinct()
+        if (toAdd.isEmpty()) return 0
+        edit { next ->
+            val target = next.providers.firstOrNull { it.id == providerId } ?: return@edit
+            val known = target.models.map { it.id }.toSet()
+            for (id in toAdd) {
+                if (id in known) continue
+                target.models.add(AppConfig.ModelItem(id, id))
+            }
+            if (next.activeModelId.isEmpty() || next.activeProviderId != providerId) {
+                next.activeProviderId = providerId
+                next.activeModelId = toAdd.first()
+            }
+        }
+        return toAdd.size
     }
 
     suspend fun save(force: Boolean = false): SaveOutcome {

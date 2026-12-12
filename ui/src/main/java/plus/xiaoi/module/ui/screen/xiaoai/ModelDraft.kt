@@ -25,6 +25,20 @@ internal data class CheckUi(
     val message: String = "",
 )
 
+/**
+ * 云端模型拉取（GET /models）的展示状态。
+ *
+ * [models] 是端点返回的候选 id（已去重排序）；是否已在本服务商下由页面比对
+ * 现有模型决定，这里不复制配置事实。
+ */
+internal data class PullUi(
+    val show: Boolean = false,
+    val running: Boolean = false,
+    val ok: Boolean = false,
+    val message: String = "",
+    val models: List<String> = emptyList(),
+)
+
 internal sealed class SaveOutcome {
     object Saved : SaveOutcome()
     object ReadOnly : SaveOutcome()

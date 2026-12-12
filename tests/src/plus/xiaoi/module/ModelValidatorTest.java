@@ -26,6 +26,14 @@ public final class ModelValidatorTest {
             srv.createContext("/badmodel/chat/completions", fixed(400, "{\"error\":\"model not found\"}"));
             srv.createContext("/empty/chat/completions", fixed(200, "{}"));
             srv.createContext("/html/chat/completions", fixed(200, "<html>not json</html>"));
+            // 模型目录：OpenAI 兼容 GET /models 的四种返回形态 + 失败分类
+            srv.createContext("/cat/models", fixed(200,
+                    "{\"object\":\"list\",\"data\":[{\"id\":\"b-model\"},{\"id\":\"a-model\"},{\"id\":\"a-model\"}]}"));
+            srv.createContext("/catmodels/models", fixed(200, "{\"models\":[\"x-model\"]}"));
+            srv.createContext("/arr/models", fixed(200, "[\"p-model\",\"q-model\"]"));
+            srv.createContext("/unauth/models", fixed(401, "{\"error\":\"bad key\"}"));
+            srv.createContext("/noend/models", fixed(404, "{\"error\":\"not found\"}"));
+            srv.createContext("/fallback/v1/models", fixed(200, "{\"data\":[{\"id\":\"only-here\"}]}"));
             srv.start();
             base = "http://127.0.0.1:" + srv.getAddress().getPort();
 
@@ -57,6 +65,30 @@ public final class ModelValidatorTest {
             // 空参数
             eq("empty baseUrl", "endpoint", ModelValidator.check("", "k", "m").code);
             eq("empty model", "model", ModelValidator.check(base + "/ok", "k", "").code);
+
+            // ---- 模型目录 GET /models
+            ModelValidator.CatalogResult c = ModelValidator.list(base + "/cat", "sk-x");
+            ok("catalog ok", c.ok);
+            eq("catalog 去重后条数", 2, Integer.valueOf(c.models.size()));
+            eq("catalog 排序第一", "a-model", c.models.get(0));
+            eq("catalog 排序第二", "b-model", c.models.get(1));
+
+            c = ModelValidator.list(base + "/catmodels", "sk-x");
+            ok("catalog models 字段", c.ok && c.models.size() == 1 && "x-model".equals(c.models.get(0)));
+
+            c = ModelValidator.list(base + "/arr", "sk-x");
+            ok("catalog 顶层数组", c.ok && c.models.size() == 2);
+
+            eq("catalog 401", "auth", ModelValidator.list(base + "/unauth", "sk-x").code);
+            eq("catalog 404", "http", ModelValidator.list(base + "/noend", "sk-x").code);
+
+            // baseUrl 写成域名根：/models 404 后回退 /v1/models
+            c = ModelValidator.list(base + "/fallback", "sk-x");
+            ok("catalog /v1 回退", c.ok && c.models.size() == 1 && "only-here".equals(c.models.get(0)));
+
+            eq("catalog unreachable", "endpoint",
+                    ModelValidator.list("http://127.0.0.1:1", "sk-x").code);
+            eq("catalog empty base", "endpoint", ModelValidator.list("", "sk-x").code);
         } catch (Throwable t) {
             T.ok("ModelValidatorTest 异常: " + t, false);
         } finally {

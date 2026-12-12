@@ -128,6 +128,7 @@ fun ModelScreen(
                         onNavigate = onNavigate,
                         onMessage = onMessage,
                         onCheck = { scope.launch { holder.checkEndpoint(onMessage) } },
+                        onPull = { scope.launch { holder.pullModels(onMessage) } },
                         onDelete = { pendingDelete = it },
                         onToggleAddProvider = { showAddProvider = !showAddProvider },
                         onToggleAddModel = { showAddModel = !showAddModel },
@@ -187,6 +188,18 @@ fun ModelScreen(
         onDismissDelete = { pendingDelete = null },
     )
 
+    // 云端模型：勾选后只写草稿，保存仍需走底部「保存」。
+    ModelPullDialog(
+        pull = holder.pull,
+        existing = holder.existingModelIds(),
+        onDismiss = { holder.dismissPull() },
+        onRetry = { scope.launch { holder.pullModels(onMessage) } },
+        onConfirm = { models ->
+            val added = holder.addPulledModels(models)
+            holder.dismissPull()
+            onMessage(if (added > 0) "已添加 $added 个模型，记得保存" else "所选模型已在列表中")
+        },
+    )
 }
 
 @Composable
@@ -198,6 +211,7 @@ private fun ModelContent(
     onNavigate: (String) -> Unit,
     onMessage: (String) -> Unit,
     onCheck: () -> Unit,
+    onPull: () -> Unit,
     onDelete: (DeleteTarget) -> Unit,
     onToggleAddProvider: () -> Unit,
     onToggleAddModel: () -> Unit,
@@ -293,12 +307,14 @@ private fun ModelContent(
             model = model,
             errors = holder.errors,
             check = holder.check,
+            pull = holder.pull,
             editable = editable,
             onNameChange = holder::setProviderName,
             onBaseUrlChange = holder::setBaseUrl,
             onModelIdChange = holder::setModelId,
             onApiKeyChange = holder::setApiKey,
             onCheck = onCheck,
+            onPull = onPull,
         )
         if (!draft.enabled) {
             Spacer(Modifier.height(8.dp))

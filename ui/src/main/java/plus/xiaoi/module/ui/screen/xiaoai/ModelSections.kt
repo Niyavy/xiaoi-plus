@@ -136,7 +136,7 @@ internal fun ModelListSection(
             )
 
             provider.models.isEmpty() -> Text(
-                "这个服务商还没有模型 · 点「添加」",
+                "这个服务商还没有模型 · 点「添加」，或用下方「拉取模型」",
                 color = XiaoiTheme.colors.textHint,
                 style = XiaoiTheme.typography.body,
                 modifier = Modifier.padding(16.dp),
@@ -186,19 +186,21 @@ internal fun ModelListSection(
     }
 }
 
-/** 表单：名称/端点/模型 ID/密钥 + 端点校验；密钥掩码，不提供复制。 */
+/** 表单：名称/端点/模型 ID/密钥 + 端点校验 + 云端模型拉取；密钥掩码，不提供复制。 */
 @Composable
 internal fun ModelFormCard(
     provider: AppConfig.Provider?,
     model: AppConfig.ModelItem?,
     errors: ModelErrors,
     check: CheckUi,
+    pull: PullUi,
     editable: Boolean,
     onNameChange: (String) -> Unit,
     onBaseUrlChange: (String) -> Unit,
     onModelIdChange: (String) -> Unit,
     onApiKeyChange: (String) -> Unit,
     onCheck: () -> Unit,
+    onPull: () -> Unit,
 ) {
     val colors = XiaoiTheme.colors
     XiaoiCard {
@@ -262,6 +264,23 @@ internal fun ModelFormCard(
                 enabled = editable && !check.running,
                 loading = check.running,
                 onClick = onCheck,
+            )
+            Spacer(Modifier.width(8.dp))
+            // 拉取云端模型：填好上面两栏（接口地址/密钥）后一键列出端点已有模型。
+            XiaoiButton(
+                text = "拉取模型",
+                style = XiaoiButtonStyle.SECONDARY,
+                enabled = editable && !pull.running && provider.baseUrl.isNotBlank(),
+                loading = pull.running,
+                onClick = onPull,
+            )
+        }
+        if (provider.baseUrl.isBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "填好接口地址（及密钥）后，可用「拉取模型」列出云端已有的模型。",
+                color = colors.textHint,
+                style = XiaoiTheme.typography.caption,
             )
         }
         if (check.message.isNotEmpty()) {
